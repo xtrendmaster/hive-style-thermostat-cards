@@ -519,31 +519,68 @@ script:
 
   hive_advance_to_next:
     alias: Hive - advance to next schedule slot
-    description: Hive-style "Advance to next" - applies the next Home Assistant schedule slot now.
+    description: Hive-style "Advance to next" - applies the next Home Assistant schedule slot now. Give a radiator (entity_id) to advance just that room.
     icon: mdi:skip-next
     mode: single
     sequence:
-      - alias: Not while Away / holiday mode is on
-        condition: state
-        entity_id: input_boolean.heating_away_mode
-        state: "off"
-      - condition: state
-        entity_id: input_boolean.hive_ha_schedule
-        state: "on"
-      - variables:
-          sched: >-
-            {% set ns = namespace(best='', t=none) %}
-            {% for s in states.switch | selectattr('attributes.tags', 'defined')
-                 | selectattr('attributes.tags', 'contains', 'hive_heating') | rejectattr('state', 'in', ['off', 'unavailable', 'unknown']) %}
-              {% set nt = as_datetime(s.attributes.next_trigger) if s.attributes.next_trigger is defined and s.attributes.next_trigger else none %}
-              {% if nt is not none and (ns.t is none or nt < ns.t) %}{% set ns.t = nt %}{% set ns.best = s.entity_id %}{% endif %}
-            {% endfor %}{{ ns.best }}
+    - alias: Not while Away / holiday mode is on
+      condition: state
+      entity_id: input_boolean.heating_away_mode
+      state: 'off'
+    - condition: state
+      entity_id: input_boolean.hive_ha_schedule
+      state: 'on'
+    - if:
       - condition: template
-        value_template: "{{ sched != '' }}"
+        value_template: '{{ (entity_id | default('''')) != '''' }}'
+      then:
+      - variables:
+          o: '{{ entity_id.split(''.'')[1] }}'
+      - alias: Only for a radiator that's on Schedule
+        condition: template
+        value_template: '{{ is_state(''input_boolean.hive_room_schedule_'' ~ o, ''on'') }}'
+      - variables:
+          own: '{%- macro best(tag) -%}{%- set day = now().strftime(''%a'') | lower -%}{%- set ns = namespace(b='''', t=none) -%}{%- for s in states.switch | selectattr(''attributes.tags'', ''defined'') | selectattr(''attributes.tags'', ''contains'', tag) | rejectattr(''state'', ''in'', [''off'', ''unavailable'', ''unknown'']) -%}{%- set w = s.attributes.weekdays | default([]) -%}{%- set nt = as_datetime(s.attributes.next_trigger) if s.attributes.next_trigger is defined and s.attributes.next_trigger else none -%}{%- if nt is not none and (tag == ''hive_heating'' or day in w or ''daily'' in w or (''workday'' in w and day in [''mon'',''tue'',''wed'',''thu'',''fri'']) or (''weekend'' in w and day in [''sat'',''sun''])) and (ns.t is none or nt < ns.t) -%}{%- set ns.t = nt -%}{%- set ns.b = s.entity_id -%}{%- endif -%}{%- endfor -%}{{ ns.b }}{%- endmacro -%}{{ best(''hive_room_'' ~ o) }}'
+          house: '{%- macro best(tag) -%}{%- set day = now().strftime(''%a'') | lower -%}{%- set ns = namespace(b='''', t=none) -%}{%- for s in states.switch | selectattr(''attributes.tags'', ''defined'') | selectattr(''attributes.tags'', ''contains'', tag) | rejectattr(''state'', ''in'', [''off'', ''unavailable'', ''unknown'']) -%}{%- set w = s.attributes.weekdays | default([]) -%}{%- set nt = as_datetime(s.attributes.next_trigger) if s.attributes.next_trigger is defined and s.attributes.next_trigger else none -%}{%- if nt is not none and (tag == ''hive_heating'' or day in w or ''daily'' in w or (''workday'' in w and day in [''mon'',''tue'',''wed'',''thu'',''fri'']) or (''weekend'' in w and day in [''sat'',''sun''])) and (ns.t is none or nt < ns.t) -%}{%- set ns.t = nt -%}{%- set ns.b = s.entity_id -%}{%- endif -%}{%- endfor -%}{{ ns.b }}{%- endmacro -%}{{ best(''hive_heating'') }}'
+      - if:
+        - condition: template
+          value_template: '{{ own != '''' }}'
+        then:
+        - alias: 'The room has its own times today: run its next slot now'
+          action: scheduler.run_action
+          data:
+            entity_id: '{{ own }}'
+            time: '{{ (as_datetime(state_attr(own, ''next_trigger'')) + timedelta(minutes=1)).strftime(''%H:%M:%S'') }}'
+        else:
+        - condition: template
+          value_template: '{{ house != '''' }}'
+        - variables:
+            want: '{%- set acts = state_attr(house, ''actions'') or [] -%}{%- set n = state_attr(house, ''next_slot'') | int(0) -%}{%- set act = acts[n] if acts | count > n else (acts[0] if acts else {}) -%}{{ (act.data or act.service_data or {}).temperature | default('''') }}'
+        - condition: template
+          value_template: '{{ want not in ['''', none] }}'
+        - alias: Just this room goes to the house schedule's next temperature
+          action: climate.set_temperature
+          target:
+            entity_id: '{{ entity_id }}'
+          data:
+            temperature: '{{ [[want | float, state_attr(entity_id, ''min_temp'') | float(5)] | max, state_attr(entity_id, ''max_temp'') | float(32)] | min }}'
+          continue_on_error: true
+      else:
+      - variables:
+          sched: "{% set ns = namespace(best='', t=none) %} {% for s in states.switch | selectattr('attributes.tags', 'defined')\n     | selectattr('attributes.tags', 'contains', 'hive_heating') | rejectattr('state', 'in', ['off', 'unavailable', 'unknown']) %}\n  {% set nt = as_datetime(s.attributes.next_trigger) if s.attributes.next_trigger is defined and s.attributes.next_trigger else none %}\n  {% if nt is not none and (ns.t is none or nt < ns.t) %}{% set ns.t = nt %}{% set ns.best = s.entity_id %}{% endif %}\n{% endfor %}{{ ns.best }}"
+      - condition: template
+        value_template: '{{ sched != '''' }}'
       - action: scheduler.run_action
         data:
-          entity_id: "{{ sched }}"
-          time: "{{ (as_datetime(state_attr(sched, 'next_trigger')) + timedelta(minutes=1)).strftime('%H:%M:%S') }}"
+          entity_id: '{{ sched }}'
+          time: '{{ (as_datetime(state_attr(sched, ''next_trigger'')) + timedelta(minutes=1)).strftime(''%H:%M:%S'') }}'
+    fields:
+      entity_id:
+        name: Radiator
+        description: Leave empty for the whole house (main thermostat). A radiator advances just that room.
+        selector:
+          entity:
+            domain: climate
 
 automation:
   - id: hive_style_rooms_follow_schedule
