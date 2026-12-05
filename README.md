@@ -162,6 +162,7 @@ The free electricity and Saving Session entities are off by default in the integ
 
 ## Changelog
 
+- **1.7.3**: Small fixes. The heating now goes back to the schedule reliably when a boost ends late in the evening (the Scheduler could miss a slot that ends at midnight). Press **Update** on the setup page after updating.
 - **1.7.2**: Small fixes. "Advance to next" is now on every radiator page too: it moves just that room to its next schedule temperature. Setups without a Hive thermostat no longer show an "Unknown entity" warning in the back-to-schedule automation. Press **Update** on the setup page after updating.
 - **1.7.1**: Small fixes. The flame on a room is orange only while the boiler is really on (grey when the room wants heat but the boiler is off), rooms on Schedule never miss a schedule slot, and the heating goes back to the schedule's temperature when a boost ends. Press **Update** on the setup page after updating.
 - **1.7.0**: **Everything is free and set up for you.** The former add-ons are now part of the dashboard and installed by the setup page, with no YAML to edit:
