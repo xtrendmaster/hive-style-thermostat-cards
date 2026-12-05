@@ -400,6 +400,26 @@ script:
         data:
           entity_id: "{{ sched }}"
           time: "{{ now().strftime('%H:%M:%S') }}"
+      - alias: "Work out the slot's temperature (a slot ending at 00:00 runs to midnight)"
+        variables:
+          main: "{{ (state_attr(sched, 'entities') or [''])[0] }}"
+          want: "{%- set t = now().strftime('%H:%M') -%}{%- set ns = namespace(v='') -%}{%- set acts = state_attr(sched, 'actions') or [] -%}{%- for sl in state_attr(sched, 'timeslots') or [] -%}{%- set a = sl.split(' - ') -%}{%- set stop = '24:00' if a[1] == '00:00' else a[1] -%}{%- if a[0] <= t < stop and acts -%}{%- set act = acts[loop.index0] if acts | count > loop.index0 else acts[0] -%}{%- set ns.v = (act.data or act.service_data or {}).temperature | default('') -%}{%- endif -%}{%- endfor -%}{{ ns.v }}"
+      - condition: template
+        value_template: "{{ main != '' and want not in ['', none] }}"
+      - wait_template: "{{ (state_attr(main, 'temperature') | float(0) - want | float) | abs < 0.1 }}"
+        timeout: "00:00:20"
+        continue_on_timeout: true
+      - alias: "Scheduler didn't change it (it can miss the last slot of the day) - set it directly"
+        if:
+          - condition: template
+            value_template: "{{ not wait.completed and not is_state_attr(main, 'preset_mode', 'boost') }}"
+        then:
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ main }}"
+            data:
+              temperature: "{{ want | float }}"
+            continue_on_error: true
 
   hive_rooms_follow_schedule:
     alias: Hive - rooms on Schedule follow the heating schedule
